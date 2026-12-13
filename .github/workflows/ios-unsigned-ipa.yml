@@ -1,0 +1,242 @@
+# revbench iOS unsigned IPA — GitHub Actions workflow (final, 2026-12-13)
+# Drop this file at: .github/workflows/ios-unsigned-ipa.yml
+#
+# Design:
+# 1. Tests run on Linux first (ubuntu-latest). macOS minutes cost ~10x Linux
+#    ($0.062/min vs $0.006/min; GitHub Free includes $12/month of compute
+#    since 2026-10-28, i.e. ~193 macOS minutes). A failing test then costs
+#    Linux minutes only, and the macOS job only does the iOS build.
+# 2. The IPA is packaged manually from Runner.app. `flutter build ipa
+#    --no-codesign` stops at the archive and skips IPA generation, so the
+#    manual Payload zip below is required, not optional.
+# 3. Binary assets (icon source PNG, gradle-wrapper.jar, launch images)
+#    travel in the repo as base64 text under ci-assets/ and are restored
+#    before the build; per-size app icons are generated from
+#    assets/icon/app_icon.png by flutter_launcher_icons (sips fallback).
+# 4. Guards: 30-minute macOS timeout, superseded runs cancelled, artifact
+#    retention 7 days (Free artifact storage is 500 MB).
+# 5. Self-check: IPA structure verified, bundle id + version printed,
+#    file size and SHA-256 recorded. Success publishes a Release and opens
+#    an [ipa-ready] issue with the download link; failure opens an
+#    [ipa-failed] issue with the log tail.
+
+name: iOS unsigned ipa
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Also publish the IPA to a GitHub Release"
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - "lib/**"
+      - "ios/**"
+      - "assets/**"
+      - "ci-assets/**"
+      - "test/**"
+      - "pubspec.yaml"
+      - "pubspec.lock"
+      - "analysis_options.yaml"
+      - ".github/workflows/ios-unsigned-ipa.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-unsigned-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Analyze and test (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore binary assets
+        run: python3 ci-assets/restore.py
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Show Flutter version
+        run: flutter --version
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Analyze
+        run: |
+          set -o pipefail
+          flutter analyze 2>&1 | tee analyze.log
+      - name: Test
+        run: |
+          set -o pipefail
+          flutter test 2>&1 | tee test.log
+      - name: Report failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Linux 测试阶段失败，日志尾部如下。完整日志见 Actions 运行页。"
+            for f in analyze.log test.log; do
+              if [ -f "$f" ]; then
+                echo ""
+                echo "## $f"
+                echo '```'
+                tail -n 120 "$f"
+                echo '```'
+              fi
+            done
+          } > issue-body.md
+          gh issue create \
+            --title "[ipa-failed] build ${{ github.run_number }} (test)" \
+            --body-file issue-body.md
+
+  build-ios:
+    name: Build unsigned IPA (macOS)
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write # Release upload
+      issues: write # status issues
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Xcode and macOS versions
+        run: xcodebuild -version && sw_vers
+      - name: Restore binary assets
+        run: python3 ci-assets/restore.py
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Show Flutter version
+        run: flutter --version && flutter doctor -v
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Generate launcher icons
+        run: |
+          if ! dart run flutter_launcher_icons; then
+            echo "flutter_launcher_icons failed, falling back to sips"
+            SRC=assets/icon/app_icon.png
+            DIR=ios/Runner/Assets.xcassets/AppIcon.appiconset
+            for spec in \
+              "1024 1024 Icon-App-1024x1024@1x.png" \
+              "20 20 Icon-App-20x20@1x.png" \
+              "40 40 Icon-App-20x20@2x.png" \
+              "60 60 Icon-App-20x20@3x.png" \
+              "29 29 Icon-App-29x29@1x.png" \
+              "58 58 Icon-App-29x29@2x.png" \
+              "87 87 Icon-App-29x29@3x.png" \
+              "40 40 Icon-App-40x40@1x.png" \
+              "80 80 Icon-App-40x40@2x.png" \
+              "120 120 Icon-App-40x40@3x.png" \
+              "50 50 Icon-App-50x50@1x.png" \
+              "100 100 Icon-App-50x50@2x.png" \
+              "57 57 Icon-App-57x57@1x.png" \
+              "114 114 Icon-App-57x57@2x.png" \
+              "120 120 Icon-App-60x60@2x.png" \
+              "180 180 Icon-App-60x60@3x.png" \
+              "72 72 Icon-App-72x72@1x.png" \
+              "144 144 Icon-App-72x72@2x.png" \
+              "76 76 Icon-App-76x76@1x.png" \
+              "152 152 Icon-App-76x76@2x.png" \
+              "167 167 Icon-App-83.5x83.5@2x.png"; do
+              set -- $spec
+              sips -z "$1" "$2" "$SRC" --out "$DIR/$3" >/dev/null
+            done
+            for spec in \
+              "48 android/app/src/main/res/mipmap-mdpi/ic_launcher.png" \
+              "72 android/app/src/main/res/mipmap-hdpi/ic_launcher.png" \
+              "96 android/app/src/main/res/mipmap-xhdpi/ic_launcher.png" \
+              "144 android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png" \
+              "192 android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"; do
+              set -- $spec
+              mkdir -p "$(dirname "$2")"
+              sips -z "$1" "$1" "$SRC" --out "$2" >/dev/null
+            done
+          fi
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-${{ hashFiles('ios/Podfile.lock') }}
+          restore-keys: |
+            pods-${{ runner.os }}-
+      - name: Build iOS (no codesign)
+        run: |
+          set -o pipefail
+          flutter build ios --release --no-codesign 2>&1 | tee build.log
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="build/ios/iphoneos/Runner.app"
+          test -d "$APP"
+          rm -rf build/ios/ipa
+          mkdir -p build/ios/ipa/Payload
+          cp -R "$APP" build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -qr revbench-unsigned.ipa Payload
+          echo "--- IPA contents (first 30 entries) ---"
+          unzip -l revbench-unsigned.ipa | head -30
+          unzip -l revbench-unsigned.ipa | grep -q "Payload/Runner.app/Info.plist"
+          echo "--- Bundle id / version ---"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/Runner.app/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Payload/Runner.app/Info.plist || true
+          ls -lh revbench-unsigned.ipa
+          shasum -a 256 revbench-unsigned.ipa | tee revbench-unsigned.ipa.sha256
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: revbench-unsigned-ipa
+          path: |
+            build/ios/ipa/revbench-unsigned.ipa
+            build/ios/ipa/revbench-unsigned.ipa.sha256
+          retention-days: 7
+          if-no-files-found: error
+      - name: Publish IPA to Release
+        if: ${{ success() && (github.event_name != 'workflow_dispatch' || inputs.publish_release) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="ios-unsigned-${{ github.run_number }}-${{ github.run_attempt }}"
+          gh release create "$TAG" \
+            build/ios/ipa/revbench-unsigned.ipa \
+            build/ios/ipa/revbench-unsigned.ipa.sha256 \
+            --title "revbench unsigned IPA #${{ github.run_number }}" \
+            --notes "Unsigned IPA built by GitHub Actions (run ${{ github.run_number }}). Sign it with Sideloadly using your free Apple ID, then trust the developer profile and enable Developer Mode on the iPhone. Commit: ${{ github.sha }}"
+      - name: Report success
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="ios-unsigned-${{ github.run_number }}-${{ github.run_attempt }}"
+          gh issue create \
+            --title "[ipa-ready] build ${{ github.run_number }}" \
+            --body "IPA 打包完成。下载页：https://github.com/${{ github.repository }}/releases/tag/$TAG （登录 GitHub 后点 revbench-unsigned.ipa 下载）。然后用 Sideloadly 签名安装。"
+      - name: Report failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "macOS 构建阶段失败，日志尾部如下。完整日志见 Actions 运行页。"
+            if [ -f build.log ]; then
+              echo ""
+              echo "## build.log"
+              echo '```'
+              tail -n 150 build.log
+              echo '```'
+            fi
+          } > issue-body.md
+          gh issue create \
+            --title "[ipa-failed] build ${{ github.run_number }} (build)" \
+            --body-file issue-body.md
