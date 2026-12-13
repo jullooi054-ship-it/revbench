@@ -1,0 +1,26 @@
+name: revbench
+description: 手机逆向工作台（Android APK + iOS Mach-O 离线静态分析）
+publish_to: 'none'
+version: 0.2.0
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  file_picker: ^8.1.2
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.4
+flutter:
+  uses-material-design: true
+
+# 应用图标：机械蟑螂（黑紫红 + 芯片纹路）
+# 生成命令：dart run flutter_launcher_icons
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/app_icon.png"
+  remove_alpha_ios: true
+  min_sdk_android: 21
