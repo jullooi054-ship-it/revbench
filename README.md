@@ -30,13 +30,13 @@ flutter test                  # 49 条：反汇编 18 + 解析器 14 + 回归 15
 flutter run                   # 接安卓真机 / 模拟器
 ```
 
-Windows 上如果 flutter 工具被环境限制卡住（`%APPDATA%` 写入被拒、子进程管道被拒），用仓库里的包装脚本：
+## 下载
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File _tools\fl.ps1 test
-```
+预构建的 iOS 未签名 IPA 在 [Releases](https://github.com/jullooi054-ship-it/revbench/releases) 页面。IPA 未签名，需要用你自己的 Apple ID 通过 AltStore / Sideloadly 等工具重签后安装到自己的 iPhone。
 
-它把 `HOME` / `APPDATA` / `LOCALAPPDATA` / `PUB_CACHE` / `TEMP` 指到工作目录，并走国内镜像。
+## 使用说明
+
+revbench 是离线静态分析工具：导入你有权分析的 APK / IPA 样本，在本机查看反汇编、函数、字符串与控制流图。所有分析都在设备本地完成，不联网、不上传样本。请仅将本工具用于你自有软件的分析、学习与研究。
 
 ## iOS 安装包（ipa）
 
@@ -45,15 +45,18 @@ Windows 版 Flutter 没有 `build ipa` 子命令，iOS 构建只在 macOS 上可
 **有 Mac**：
 
 ```bash
-chmod +x _tools/build_ipa_macos.sh
-./_tools/build_ipa_macos.sh     # 产出 build/revbench-unsigned.ipa
+flutter build ios --release --no-codesign
+# 将 build/ios/iphoneos/Runner.app 放进 Payload/ 后打包为 ipa
+mkdir -p build/ios/ipa/Payload
+cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+cd build/ios/ipa && zip -qr revbench-unsigned.ipa Payload
 ```
 
 **没有 Mac**：用仓库自带的 GitHub Actions。
 
 1. 推到 GitHub
 2. Actions → **iOS unsigned ipa** → Run workflow
-3. 约 10 分钟后在 Artifacts 下载 `revbench-unsigned-ipa`
+3. 约 10 分钟后在 Releases 或 Artifacts 下载 `revbench-unsigned.ipa`
 
 产物是**未签名 ipa**，用 AltStore / Sideloadly / iloader 拿 Apple ID 重签后装到手机。
 
@@ -78,7 +81,7 @@ lib/
    ├─ macho_parser.dart  # Mach-O / FAT：__text / __cstring / LC_SYMTAB
    ├─ dex_parser.dart    # DEX 字符串 / 类方法
    └─ aarch64.dart       # AArch64 反汇编 + CFG
-test/                    # 夹具与断言（含 15 条审查回归）
+test/                    # 夹具与断言（含回归测试）
 ```
 
 ## 文档
@@ -86,10 +89,11 @@ test/                    # 夹具与断言（含 15 条审查回归）
 - [SPEC.md](SPEC.md) — 需求规格卡
 - [PLAN.md](PLAN.md) — 实施计划
 - [UI-定稿.md](UI-定稿.md) — UI 定稿（分区线框 + 材质稿）
-- [S4-校验报告.md](S4-校验报告.md) — 校验证据
-- [HANDOVER.md](HANDOVER.md) — 交接与出包说明
-- `S5-审查报告-*.md` — 六轮独立审查记录（最终 0 致命 0 严重）
 
 ## 已知遗留
 
 SMADDL/SMSUBL 族输出 `.word`（未实现但明确标出，不误报成 `mul`）；PRFM 缺 hint 操作数；非 UTF-8 条目名按 latin1 兜底；`rawPrimary` 常驻内存。
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE) 开源。
