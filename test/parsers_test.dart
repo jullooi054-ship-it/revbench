@@ -71,15 +71,17 @@ void main() {
       expect(budget.used, lessThanOrEqualTo(64 * 1024 + 64 * 1024));
     });
 
-    test('预算足够时同一份数据能正常解开', () {
+    test('预算足够但声明低报且无 CRC：完整性校验拒绝（D1）', () {
+      // 与上一条同一份数据：预算够了不会抛炸弹异常，但声明 100 < 实际 1MB
+      // 且 CRC=0 无从交叉验证，长度等值校验必须拒绝，不能静默接受。
       final bomb = buildZip(
         [ZipSpec('bomb.bin', Uint8List(1024 * 1024))],
         deflate: true,
         fakeUncompSize: 100,
       );
       final zr = ZipReader.openBytes(bomb);
-      final out = zr.extract(zr.entries.first, UnzipBudget(4 * 1024 * 1024));
-      expect(out.length, 1024 * 1024);
+      expect(() => zr.extract(zr.entries.first, UnzipBudget(4 * 1024 * 1024)),
+          throwsA(isA<ZipFormatException>()));
     });
 
     test('compSize 被伪报成 2GB 时先做边界检查，不按伪报值分配内存', () {
