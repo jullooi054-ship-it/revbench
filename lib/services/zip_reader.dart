@@ -232,14 +232,14 @@ class ZipReader {
   }
 
   /// 完整性校验（只在收集了内容时做，keep=false 的探测式解压不判）。
-  /// 1) 长度下界：比中央目录声明值短就是被截断（deflate 流被砍时 ZLibDecoder 会安静返回半截）；
+  /// 1) 长度等值：真实解压长度必须等于中央目录声明值，短了是截断（deflate 流被砍时 ZLibDecoder 会安静返回半截），长了是声明与内容对不上（CRC 为 0 跳过比较时靠这条把关）；
   /// 2) CRC32：长度对得上但内容坏了（bit rot、部分写坏、尺寸字段写错）也能抓出来。
   /// 声明值本身不可信，所以 0 与 0xFFFFFFFF 哨兵一律跳过。
   void _verify(ZipEntry e, Uint8List got, bool keep) {
     if (!keep) return;
-    if (e.uncompSize > 0 && e.uncompSize != 0xFFFFFFFF && got.length < e.uncompSize) {
+    if (e.uncompSize > 0 && e.uncompSize != 0xFFFFFFFF && got.length != e.uncompSize) {
       throw ZipFormatException(
-          '条目「${e.name}」数据被截断：声明 ${e.uncompSize} 字节，实际只解出 ${got.length}');
+          '条目「${e.name}」长度与声明不一致：声明 ${e.uncompSize} 字节，实际解出 ${got.length}');
     }
     if (e.crc32 != 0 && got.isNotEmpty && _crc32(got) != e.crc32) {
       throw ZipFormatException('条目「${e.name}」CRC32 校验失败：解出的内容与中央目录不一致');
